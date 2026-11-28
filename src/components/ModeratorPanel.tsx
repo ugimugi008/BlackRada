@@ -32,6 +32,10 @@ import {
   tallyVotes,
   type MafiaRole,
   type NightStep,
+  type NightActionType,
+  type LoverMode,
+  type DeadRoleReveal,
+  LOVER_MODES,
   type RoleConfig,
   type RoomPublicState,
 } from '../shared/mafiaEngine';
@@ -56,7 +60,7 @@ interface ModeratorPanelProps {
   onStartNight: () => void;
   onSetNightStep: (step: NightStep) => void;
   onNextNightStep: () => void;
-  onSetNightAction: (actionType: 'mafia' | 'don' | 'sheriff' | 'doctor', targetPlayerId: string | null) => void;
+  onSetNightAction: (actionType: NightActionType, targetPlayerId: string | null) => void;
   onResolveNight: () => void;
   onStartDay: () => void;
   onStartVoting: () => void;
@@ -269,6 +273,26 @@ export function ModeratorPanel({
                 <p className="text-xs text-[#9CA3AF]">{t.nightPicksHint}</p>
 
                 <div className="space-y-2">
+                  {aliveSeated.some((p) => p.role === 'lover') && (
+                    <label className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-pink-300 font-medium">{t.loverVisitLabel}</span>
+                      <select
+                        aria-label={t.loverVisitLabel}
+                        value={room.nightActions?.loverVisitId || ''}
+                        onChange={(e) => onSetNightAction('lover', e.target.value || null)}
+                        className="h-8 w-40 rounded border border-white/15 bg-[#0F1115] px-2 text-xs text-white"
+                      >
+                        <option value="">{t.noneOption}</option>
+                        {aliveSeated
+                          .filter((p) => p.role !== 'lover') // she can't visit herself
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatSeatNumber(p.seatNumber)} · {p.nickname}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
                   <label className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-rose-300 font-medium">{t.mafiaKillLabel}</span>
                     <select
@@ -301,6 +325,26 @@ export function ModeratorPanel({
                             {formatSeatNumber(p.seatNumber)} · {p.nickname}
                           </option>
                         ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {aliveSeated.some((p) => p.role === 'maniac') && (
+                    <label className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-amber-300 font-medium">{t.maniacKillLabel}</span>
+                      <select
+                        aria-label={t.maniacKillLabel}
+                        value={room.nightActions?.maniacTargetId || ''}
+                        onChange={(e) => onSetNightAction('maniac', e.target.value || null)}
+                        className="h-8 w-40 rounded border border-white/15 bg-[#0F1115] px-2 text-xs text-white"
+                      >
+                        <option value="">{t.noneOption}</option>
+                        {aliveSeated
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatSeatNumber(p.seatNumber)} · {p.nickname}
+                            </option>
+                          ))}
                       </select>
                     </label>
                   )}
@@ -482,10 +526,14 @@ export function ModeratorPanel({
               {t.roleDeck.replace('{n}', String(seatedPlayers.length))}
             </h3>
 
-            <div className="mt-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[#E5E7EB]">{t.mafiaRegular}</span>
-                <div className="flex items-center gap-2">
+            <div className="mt-3 space-y-1.5 text-xs">
+              {/* each role with a short hint underneath, so the moderator knows what it does */}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0F1115] px-3 py-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#E5E7EB]">{t.mafiaRegular}</div>
+                  <div className="text-[11px] text-[#9CA3AF]">{t.roleHints.mafia}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     aria-label="Decrease Mafia count"
@@ -495,7 +543,7 @@ export function ModeratorPanel({
                         mafiaCount: Math.max(0, room.roleConfig.mafiaCount - 1),
                       })
                     }
-                    className="h-7 w-7 rounded border border-white/15 bg-[#0F1115] text-white hover:bg-white/10"
+                    className="h-7 w-7 rounded border border-white/15 bg-[#171A21] text-white hover:bg-white/10"
                   >
                     -
                   </button>
@@ -511,7 +559,7 @@ export function ModeratorPanel({
                         mafiaCount: Math.min(6, room.roleConfig.mafiaCount + 1),
                       })
                     }
-                    className="h-7 w-7 rounded border border-white/15 bg-[#0F1115] text-white hover:bg-white/10"
+                    className="h-7 w-7 rounded border border-white/15 bg-[#171A21] text-white hover:bg-white/10"
                   >
                     +
                   </button>
@@ -520,26 +568,77 @@ export function ModeratorPanel({
 
               {(
                 [
-                  ['hasDon', t.roles.don.label],
-                  ['hasSheriff', t.roles.sheriff.label],
-                  ['hasDoctor', t.roles.doctor.label],
+                  ['hasDon', 'don'],
+                  ['hasSheriff', 'sheriff'],
+                  ['hasDoctor', 'doctor'],
+                  ['hasManiac', 'maniac'],
+                  ['hasLover', 'lover'],
                 ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex cursor-pointer items-center justify-between py-0.5">
-                  <span className="text-[#E5E7EB]">{label}</span>
-                  <input
-                    type="checkbox"
-                    checked={room.roleConfig[key]}
+              ).map(([key, role]) => {
+                const on = room.roleConfig[key];
+                return (
+                  <label
+                    key={key}
+                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                      on ? 'border-[#5865F2]/60 bg-[#5865F2]/10' : 'border-white/10 bg-[#0F1115] hover:border-white/20'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className={`font-semibold ${on ? 'text-white' : 'text-[#D1D5DB]'}`}>{t.roles[role].label}</div>
+                      <div className="text-[11px] text-[#9CA3AF]">{t.roleHints[role]}</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) =>
+                        onUpdateRoleConfig({
+                          ...room.roleConfig,
+                          [key]: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 shrink-0 accent-[#5865F2]"
+                    />
+                  </label>
+                );
+              })}
+
+              {room.roleConfig.hasLover && (
+                <label className="flex flex-col gap-1 pt-1">
+                  <span className="text-[#D1D5DB]">{t.loverModeLabel}</span>
+                  <select
+                    aria-label={t.loverModeLabel}
+                    value={room.roleConfig.loverMode}
                     onChange={(e) =>
-                      onUpdateRoleConfig({
-                        ...room.roleConfig,
-                        [key]: e.target.checked,
-                      })
+                      onUpdateRoleConfig({ ...room.roleConfig, loverMode: e.target.value as LoverMode })
                     }
-                    className="h-4 w-4 accent-[#5865F2]"
-                  />
+                    className="h-8 w-full rounded border border-white/15 bg-[#0F1115] px-2 text-xs text-white"
+                  >
+                    {LOVER_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {t.loverModes[mode]}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-              ))}
+              )}
+
+              <label className="flex flex-col gap-1 pt-1">
+                <span className="text-[#D1D5DB]">{t.deadRoleLabel}</span>
+                <select
+                  aria-label={t.deadRoleLabel}
+                  value={room.roleConfig.deadRoleReveal}
+                  onChange={(e) =>
+                    onUpdateRoleConfig({ ...room.roleConfig, deadRoleReveal: e.target.value as DeadRoleReveal })
+                  }
+                  className="h-8 w-full rounded border border-white/15 bg-[#0F1115] px-2 text-xs text-white"
+                >
+                  {(['hide', 'reveal'] as const).map((v) => (
+                    <option key={v} value={v}>
+                      {t.deadRoleOptions[v]}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <div className="mt-3 flex gap-2">
@@ -715,7 +814,7 @@ export function ModeratorPanel({
                       className="h-8 flex-1 rounded border border-white/10 bg-[#0F1115] px-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
                     >
                       <option value="">{t.unassigned}</option>
-                      {(['mafia', 'don', 'sheriff', 'doctor', 'villager'] as MafiaRole[]).map(
+                      {(['mafia', 'don', 'sheriff', 'doctor', 'maniac', 'lover', 'villager'] as MafiaRole[]).map(
                         (roleKey) => (
                           <option key={roleKey} value={roleKey}>
                             {t.roles[roleKey].label}

@@ -53,6 +53,7 @@ import { isAwakeForMedia, isGraveyardActive, isInGraveyard, perceive } from './s
 import {
   formatSeatNumber,
   isPlayerAwakeDuringNight,
+  type NightActionType,
   tallyVotes,
   type MafiaRole,
   type NightStep,
@@ -738,19 +739,23 @@ export default function App() {
           : null;
       handleTileTargetSelect = (targetId) => socket?.emit('game:castVote', { targetPlayerId: targetId });
     } else if (room.phase === 'NIGHT' && isPlayerAwakeDuringNight(me, room.nightStep)) {
-      const actionMap: Record<string, 'mafia' | 'don' | 'sheriff' | 'doctor'> = {
+      const actionMap: Partial<Record<NightStep, NightActionType>> = {
+        LOVER: 'lover',
         MAFIA: 'mafia',
         DON: 'don',
+        MANIAC: 'maniac',
         SHERIFF: 'sheriff',
         DOCTOR: 'doctor',
       };
       const actionType = actionMap[room.nightStep];
       if (actionType) {
         tileActionLabel =
-          actionType === 'mafia'
+          actionType === 'mafia' || actionType === 'maniac'
             ? t.actionTarget
             : actionType === 'doctor'
             ? t.actionProtect
+            : actionType === 'lover'
+            ? t.actionVisit
             : t.actionInspect;
         selectedTileTargetId = selectedNightTargetId;
         handleTileTargetSelect = (targetId) => {
@@ -895,6 +900,8 @@ export default function App() {
                             ? t.townVictory
                             : room.winner === 'MAFIA'
                             ? t.mafiaVictory
+                            : room.winner === 'MANIAC'
+                            ? t.maniacVictory
                             : t.roundVictory
                         } — ${t.allRolesRevealed}`
                       : room.phase === 'VOTING'

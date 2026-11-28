@@ -6,6 +6,7 @@ import {
   ROLE_META,
   formatSeatNumber,
   isPlayerAwakeDuringNight,
+  type NightActionType,
   tallyVotes,
   type RoomPublicState,
 } from '../shared/mafiaEngine';
@@ -16,7 +17,7 @@ interface PlayerSidePanelProps {
   nightFeedback: string | null;
   onCastVote: (targetId: string | 'SKIP') => void;
   onSubmitNightAction: (
-    actionType: 'mafia' | 'don' | 'sheriff' | 'doctor',
+    actionType: NightActionType,
     targetId: string
   ) => void;
   onSendChat: (text: string, channel: ChatChannel) => void;
@@ -46,9 +47,13 @@ export function PlayerSidePanel({
   const isAwakeNow =
     room.phase === 'NIGHT' && me ? isPlayerAwakeDuringNight(me, room.nightStep) : false;
 
-  const activeNightActionType: 'mafia' | 'don' | 'sheriff' | 'doctor' | null =
+  const activeNightActionType: NightActionType | null =
     !isAwakeNow || !me?.isAlive
       ? null
+      : room.nightStep === 'LOVER' && me.role === 'lover'
+      ? 'lover'
+      : room.nightStep === 'MANIAC' && me.role === 'maniac'
+      ? 'maniac'
       : room.nightStep === 'MAFIA' && (me.role === 'mafia' || me.role === 'don')
       ? 'mafia'
       : room.nightStep === 'DON' && me.role === 'don'
@@ -92,13 +97,21 @@ export function PlayerSidePanel({
               <div className="flex items-center justify-between">
                 <span
                   className={`text-base font-bold ${
-                    ROLE_META[room.myRole].team === 'MAFIA' ? 'text-rose-400' : 'text-emerald-400'
+                    ROLE_META[room.myRole].team === 'MAFIA'
+                      ? 'text-rose-400'
+                      : ROLE_META[room.myRole].team === 'SOLO'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
                   }`}
                 >
                   {t.roles[room.myRole].label}
                 </span>
                 <span className="text-xs text-[#9CA3AF]">
-                  {ROLE_META[room.myRole].team === 'MAFIA' ? t.mafiaTeamLabel : t.townTeamLabel}
+                  {ROLE_META[room.myRole].team === 'MAFIA'
+                    ? t.mafiaTeamLabel
+                    : ROLE_META[room.myRole].team === 'SOLO'
+                    ? t.soloTeamLabel
+                    : t.townTeamLabel}
                 </span>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-[#D1D5DB]">

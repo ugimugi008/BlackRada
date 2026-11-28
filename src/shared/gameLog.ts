@@ -22,6 +22,7 @@ export type LogKey =
   | 'nightQuiet'
   | 'nightSaved'
   | 'nightKilled'
+  | 'nightKilledTwo'
   | 'dayOpened'
   | 'votingOpen'
   | 'votedOut'
@@ -44,6 +45,8 @@ export type LogKey =
   | 'fbIsMafia'
   | 'fbIsTown'
   | 'fbProtecting'
+  | 'fbVisiting'
+  | 'fbBlocked'
   | 'fbNotAllowed'
   | 'errRoomNotFound'
   | 'errRoomFull'
@@ -62,7 +65,7 @@ export interface LogEntry {
 
 export interface LogDictionary {
   log: Record<LogKey, string>;
-  teamNames: { TOWN: string; MAFIA: string };
+  teamNames: { TOWN: string; MAFIA: string; MANIAC: string };
 }
 
 export const LOG_EN: LogDictionary = {
@@ -81,6 +84,7 @@ export const LOG_EN: LogDictionary = {
     nightQuiet: 'Day {day}: the night passed quietly. No one was targeted.',
     nightSaved: 'Day {day}: the town wakes up intact. The Doctor saved the target.',
     nightKilled: 'Day {day}: Seat {seat} ({name}) was eliminated during the night.',
+    nightKilledTwo: 'Day {day}: Seats {seat} ({name}) and {seat2} ({name2}) were eliminated during the night.',
     dayOpened: 'Moderator opened Day {n} discussion.',
     votingOpen: 'Voting is open. Alive players may cast a vote.',
     votedOut: 'Town voted out Seat {seat} ({name}).',
@@ -102,6 +106,8 @@ export const LOG_EN: LogDictionary = {
     fbIsMafia: '{name} belongs to the MAFIA.',
     fbIsTown: '{name} belongs to the TOWN.',
     fbProtecting: 'Protecting {name} tonight.',
+    fbVisiting: 'Visiting {name} tonight.',
+    fbBlocked: 'You were visited tonight: your ability does not work.',
     fbNotAllowed: 'Action not allowed during this step.',
     errRoomNotFound: 'Room not found. Check the room code and try again.',
     errRoomFull: 'This room is at the 20-player limit.',
@@ -111,7 +117,7 @@ export const LOG_EN: LogDictionary = {
     errSessionExpired: 'Your previous seat is no longer available. Join again with the room code.',
     errReplaced: 'This seat was opened in another tab or on another device.',
   },
-  teamNames: { TOWN: 'Town', MAFIA: 'Mafia' },
+  teamNames: { TOWN: 'Town', MAFIA: 'Mafia', MANIAC: 'Maniac' },
 };
 
 export const LOG_UK: LogDictionary = {
@@ -130,6 +136,7 @@ export const LOG_UK: LogDictionary = {
     nightQuiet: 'День {day}: ніч минула спокійно. Ніхто не постраждав.',
     nightSaved: 'День {day}: місто прокидається без втрат. Лікар урятував ціль.',
     nightKilled: 'День {day}: уночі вбито гравця на місці {seat} ({name}).',
+    nightKilledTwo: 'День {day}: уночі вбито гравців на місцях {seat} ({name}) і {seat2} ({name2}).',
     dayOpened: 'Ведучий відкриває обговорення. День {n}.',
     votingOpen: 'Голосування відкрито. Голосують живі гравці.',
     votedOut: 'Місто виганяє гравця на місці {seat} ({name}).',
@@ -151,6 +158,8 @@ export const LOG_UK: LogDictionary = {
     fbIsMafia: '{name} — МАФІЯ.',
     fbIsTown: '{name} — мирний житель (МІСТО).',
     fbProtecting: 'Цієї ночі ви захищаєте: {name}.',
+    fbVisiting: 'Цієї ночі ви відвідуєте: {name}.',
+    fbBlocked: 'Вас відвідали цієї ночі: ваша дія не спрацює.',
     fbNotAllowed: 'Ця дія зараз недоступна.',
     errRoomNotFound: 'Кімнату не знайдено. Перевірте код і спробуйте ще раз.',
     errRoomFull: 'Кімната заповнена (максимум 20 гравців).',
@@ -160,7 +169,7 @@ export const LOG_UK: LogDictionary = {
     errSessionExpired: 'Ваше попереднє місце вже недоступне. Приєднайтеся знову за кодом кімнати.',
     errReplaced: 'Це місце відкрито в іншій вкладці або на іншому пристрої.',
   },
-  teamNames: { TOWN: 'Місто', MAFIA: 'Мафія' },
+  teamNames: { TOWN: 'Місто', MAFIA: 'Мафія', MANIAC: 'Маніяк' },
 };
 
 /** Renders a log entry with a dictionary. Unknown keys fall back to `fallback`. */
@@ -171,7 +180,7 @@ export function formatLog(dict: LogDictionary, entry: LogEntry, fallback = ''): 
   return template.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name];
     if (value === undefined) return match;
-    if (name === 'team' && (value === 'TOWN' || value === 'MAFIA')) return dict.teamNames[value];
+    if (name === 'team' && (value === 'TOWN' || value === 'MAFIA' || value === 'MANIAC')) return dict.teamNames[value];
     return String(value);
   });
 }

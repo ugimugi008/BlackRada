@@ -8,8 +8,11 @@ import express from 'express';
 import { AccessToken } from 'livekit-server-sdk';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import {
+  ALL_NIGHT_STEPS,
   assignRolesToPlayers,
   checkWinCondition,
+  emptyNightActions,
+  normalizeRoleConfig,
   formatSeatNumber,
   getNextNightStep,
   getRecommendedRoleConfig,
@@ -26,6 +29,7 @@ import {
   type RoleConfig,
   shuffleArray,
   type WinnerSide,
+  type NightActionType,
 } from './src/shared/mafiaEngine.ts';
 import { LOG_EN, formatLog, type LogEntry, type LogParams } from './src/shared/gameLog.ts';
 import {
@@ -230,12 +234,7 @@ function resetTableToLobby(room: RoomInternal) {
   room.dayNumber = 0;
   room.nightStep = 'SLEEP';
   room.votes = {};
-  room.nightActions = {
-    mafiaTargetId: null,
-    donCheckId: null,
-    sheriffCheckId: null,
-    doctorSaveId: null,
-  };
+  room.nightActions = emptyNightActions();
   room.lastMorningSummary = null;
   room.winner = null;
   room.timerRunning = false;
@@ -502,12 +501,7 @@ async function startServer() {
           roleConfig: getRecommendedRoleConfig(6),
           players: [moderator],
           votes: {},
-          nightActions: {
-            mafiaTargetId: null,
-            donCheckId: null,
-            sheriffCheckId: null,
-            doctorSaveId: null,
-          },
+          nightActions: emptyNightActions(),
           talkList: [],
           talk: null,
           talkSeconds: 30,
@@ -857,14 +851,8 @@ async function startServer() {
     socket.on(
       'mod:updateRoleConfig',
       withModerator((room, _mod, payload) => {
-        const cfg = (payload.roleConfig || {}) as Partial<RoleConfig>;
-        const mafiaCount = Math.max(0, Math.min(8, Number(cfg.mafiaCount ?? room.roleConfig.mafiaCount)));
-        room.roleConfig = {
-          mafiaCount,
-          hasDon: Boolean(cfg.hasDon ?? room.roleConfig.hasDon),
-          hasSheriff: Boolean(cfg.hasSheriff ?? room.roleConfig.hasSheriff),
-          hasDoctor: Boolean(cfg.hasDoctor ?? room.roleConfig.hasDoctor),
-        };
+        // Missing fields keep their current value; unknown values are ignored.
+        room.roleConfig = normalizeRoleConfig(payload.roleConfig as Partial<RoleConfig>, room.roleConfig);
       })
     );
 
@@ -887,7 +875,7 @@ async function startServer() {
       withModerator((room, _mod, payload) => {
         const targetId = String(payload.targetPlayerId || '');
         const role = payload.role as MafiaRole | null;
-        const validRoles: Array<MafiaRole | null> = ['mafia', 'don', 'sheriff', 'doctor', 'villager', null];
+        const validRoles: Array<MafiaRole | null> = ['mafia', 'don', 'sheriff', 'doctor', 'maniac', 'lover', 'villager', null];
         if (!validRoles.includes(role)) return;
         const target = room.players.find((p) => p.id === targetId && !p.isModerator);
         if (!target) return;
@@ -950,12 +938,7 @@ async function startServer() {
         room.timerRunning = false;
         room.votes = {};
         room.winner = null;
-        room.nightActions = {
-          mafiaTargetId: null,
-          donCheckId: null,
-          sheriffCheckId: null,
-          doctorSaveId: null,
-        };
+        room.nightActions = emptyNightActions();
         addSystemMessage(room, 'nightBegins', { n: room.nightNumber });
       })
     );
@@ -964,9 +947,8 @@ async function startServer() {
       'mod:setNightStep',
       withModerator((room, _mod, payload) => {
         if (room.phase !== 'NIGHT') return;
-        const valid: NightStep[] = ['SLEEP', 'MAFIA', 'DON', 'SHERIFF', 'DOCTOR', 'RESOLVE'];
         const step = payload.step as NightStep;
-        if (!valid.includes(step)) return;
+        if (!ALL_NIGHT_STEPS.includes(step)) return;
         room.nightStep = step;
       })
     );
@@ -983,12 +965,14 @@ async function startServer() {
       'mod:setNightAction',
       withModerator((room, _mod, payload) => {
         if (room.phase !== 'NIGHT') return;
-        const actionType = payload.actionType as 'mafia' | 'don' | 'sheriff' | 'doctor';
+        const actionType = payload.actionType as NightActionType;
         const targetId = payload.targetPlayerId ? String(payload.targetPlayerId) : null;
         if (actionType === 'mafia') room.nightActions.mafiaTargetId = targetId;
         if (actionType === 'don') room.nightActions.donCheckId = targetId;
         if (actionType === 'sheriff') room.nightActions.sheriffCheckId = targetId;
         if (actionType === 'doctor') room.nightActions.doctorSaveId = targetId;
+        if (actionType === 'maniac') room.nightActions.maniacTargetId = targetId;
+        if (actionType === 'lover') room.nightActions.loverVisitId = targetId;
       })
     );
 
@@ -996,9 +980,9 @@ async function startServer() {
       'mod:resolveNight',
       withModerator((room) => {
         if (room.phase !== 'NIGHT') return;
-        const outcome = resolveNightOutcome(room.players, room.nightActions);
-        if (outcome.eliminatedPlayerId) {
-          const victim = room.players.find((p) => p.id === outcome.eliminatedPlayerId);
+        const outcome = resolveNightOutcome(room.players, room.nightActions, room.roleConfig.loverMode);
+        for (const id of outcome.eliminatedPlayerIds) {
+          const victim = room.players.find((p) => p.id === id);
           if (victim) victim.isAlive = false;
         }
         room.dayNumber += 1;
@@ -1267,7 +1251,7 @@ async function startServer() {
     socket.on(
       'game:nightAction',
       (
-        payload: { actionType?: 'mafia' | 'don' | 'sheriff' | 'doctor'; targetPlayerId?: string },
+        payload: { actionType?: NightActionType; targetPlayerId?: string },
         ack?: (res: Record<string, unknown>) => void
       ) => {
         const ctx = socketIndex.get(socket.id);
@@ -1282,6 +1266,31 @@ async function startServer() {
         if (!target) return;
 
         const actionType = payload?.actionType;
+        // Повія wakes first; whoever she visited has no ability tonight.
+        const visitedByLover =
+          room.nightActions.loverVisitId === actor.id &&
+          room.players.some((p) => !p.isModerator && p.isAlive && p.role === 'lover');
+        const blockedFeedback = () => {
+          const k = keyed('fbBlocked');
+          ack?.({ ok: true, result: 'BLOCKED', message: k.text, messageEntry: k.entry });
+        };
+        if (actionType === 'lover' && room.nightStep === 'LOVER' && actor.role === 'lover') {
+          if (target.id === actor.id) {
+            const k = keyed('fbNotAllowed');
+            ack?.({ ok: false, error: k.text, errorEntry: k.entry });
+            return;
+          }
+          room.nightActions.loverVisitId = target.id;
+          broadcastRoomState(io, room);
+          { const k = keyed('fbVisiting', { name: target.nickname }); ack?.({ ok: true, message: k.text, messageEntry: k.entry }); }
+          return;
+        }
+        if (actionType === 'maniac' && room.nightStep === 'MANIAC' && actor.role === 'maniac') {
+          room.nightActions.maniacTargetId = target.id;
+          broadcastRoomState(io, room);
+          { const k = keyed('fbMarked', { name: target.nickname }); ack?.({ ok: true, message: k.text, messageEntry: k.entry }); }
+          return;
+        }
         if (actionType === 'mafia' && room.nightStep === 'MAFIA' && (actor.role === 'mafia' || actor.role === 'don')) {
           room.nightActions.mafiaTargetId = target.id;
           broadcastRoomState(io, room);
@@ -1290,6 +1299,11 @@ async function startServer() {
         }
         if (actionType === 'don' && room.nightStep === 'DON' && actor.role === 'don') {
           room.nightActions.donCheckId = target.id;
+          if (visitedByLover) {
+            broadcastRoomState(io, room);
+            blockedFeedback();
+            return;
+          }
           const isSheriff = target.role === 'sheriff';
           broadcastRoomState(io, room);
           ack?.({
@@ -1304,6 +1318,11 @@ async function startServer() {
         }
         if (actionType === 'sheriff' && room.nightStep === 'SHERIFF' && actor.role === 'sheriff') {
           room.nightActions.sheriffCheckId = target.id;
+          if (visitedByLover) {
+            broadcastRoomState(io, room);
+            blockedFeedback();
+            return;
+          }
           const isMafia = target.role === 'mafia' || target.role === 'don';
           broadcastRoomState(io, room);
           ack?.({

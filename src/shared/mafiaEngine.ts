@@ -1,19 +1,55 @@
 import type { Avatar } from './avatars';
 import type { LogEntry } from './gameLog';
 
-export type MafiaRole = 'mafia' | 'don' | 'sheriff' | 'doctor' | 'villager';
+export type MafiaRole = 'mafia' | 'don' | 'sheriff' | 'doctor' | 'maniac' | 'lover' | 'villager';
 
 export type GamePhase = 'LOBBY' | 'NIGHT' | 'DAY' | 'VOTING' | 'ENDED';
 
-export type NightStep = 'SLEEP' | 'MAFIA' | 'DON' | 'SHERIFF' | 'DOCTOR' | 'RESOLVE';
+export type NightStep = 'SLEEP' | 'LOVER' | 'MAFIA' | 'DON' | 'MANIAC' | 'SHERIFF' | 'DOCTOR' | 'RESOLVE';
 
-export type WinnerSide = 'MAFIA' | 'TOWN' | null;
+export const ALL_NIGHT_STEPS: NightStep[] = ['SLEEP', 'LOVER', 'MAFIA', 'DON', 'MANIAC', 'SHERIFF', 'DOCTOR', 'RESOLVE'];
+
+export type WinnerSide = 'MAFIA' | 'TOWN' | 'MANIAC' | null;
+
+/**
+ * What Повія's night visit does (the moderator picks the house rule):
+ *  - blockCancelsMafia: the visited player's ability fails tonight; visiting any
+ *    Mafia member also cancels the Mafia's shot
+ *  - blockOnly: the visited player's ability fails; the Mafia still shoots
+ *  - blockAlibi: the visited player's ability fails AND they can't be killed tonight
+ */
+export type LoverMode = 'blockCancelsMafia' | 'blockOnly' | 'blockAlibi';
+export const LOVER_MODES: LoverMode[] = ['blockCancelsMafia', 'blockOnly', 'blockAlibi'];
+
+/** Whether the living see a dead player's role. */
+export type DeadRoleReveal = 'hide' | 'reveal';
 
 export interface RoleConfig {
   mafiaCount: number;
   hasDon: boolean;
   hasSheriff: boolean;
   hasDoctor: boolean;
+  hasManiac: boolean;
+  hasLover: boolean;
+  loverMode: LoverMode;
+  deadRoleReveal: DeadRoleReveal;
+}
+
+/** Fill in / clean up a role config (older rooms and clients don't send the newer fields). */
+export function normalizeRoleConfig(raw: Partial<RoleConfig> | null | undefined, fallback: RoleConfig): RoleConfig {
+  const r = raw ?? {};
+  const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+  const count = Number(r.mafiaCount);
+  return {
+    mafiaCount: Number.isFinite(count) ? Math.max(0, Math.min(8, Math.round(count))) : fallback.mafiaCount,
+    hasDon: bool(r.hasDon, fallback.hasDon),
+    hasSheriff: bool(r.hasSheriff, fallback.hasSheriff),
+    hasDoctor: bool(r.hasDoctor, fallback.hasDoctor),
+    hasManiac: bool(r.hasManiac, fallback.hasManiac),
+    hasLover: bool(r.hasLover, fallback.hasLover),
+    loverMode: LOVER_MODES.includes(r.loverMode as LoverMode) ? (r.loverMode as LoverMode) : fallback.loverMode,
+    deadRoleReveal: r.deadRoleReveal === 'reveal' || r.deadRoleReveal === 'hide' ? r.deadRoleReveal : fallback.deadRoleReveal,
+  };
 }
 
 export interface PlayerRecord {
@@ -37,6 +73,22 @@ export interface NightActions {
   donCheckId: string | null;
   sheriffCheckId: string | null;
   doctorSaveId: string | null;
+  maniacTargetId: string | null;
+  loverVisitId: string | null;
+}
+
+/** Which night pick the moderator is recording. */
+export type NightActionType = 'mafia' | 'don' | 'sheriff' | 'doctor' | 'maniac' | 'lover';
+
+export function emptyNightActions(): NightActions {
+  return {
+    mafiaTargetId: null,
+    donCheckId: null,
+    sheriffCheckId: null,
+    doctorSaveId: null,
+    maniacTargetId: null,
+    loverVisitId: null,
+  };
 }
 
 export interface ChatMessage {
@@ -90,7 +142,8 @@ export const ROLE_META: Record<
   MafiaRole,
   {
     label: string;
-    team: 'MAFIA' | 'TOWN';
+    /** SOLO = plays for himself (Маніяк). */
+    team: 'MAFIA' | 'TOWN' | 'SOLO';
     shortDesc: string;
     nightPrompt: string;
   }
@@ -119,6 +172,18 @@ export const ROLE_META: Record<
     shortDesc: 'Protect one player each night from being eliminated by the Mafia.',
     nightPrompt: 'Select one player to protect tonight.',
   },
+  maniac: {
+    label: 'Maniac',
+    team: 'SOLO',
+    shortDesc: 'Plays alone and kills one player each night. Wins when he is one of the last two alive.',
+    nightPrompt: 'Choose one player to kill tonight.',
+  },
+  lover: {
+    label: 'Lover',
+    team: 'TOWN',
+    shortDesc: 'Wakes first and visits one player; their night ability does not work tonight.',
+    nightPrompt: 'Choose one player to visit tonight.',
+  },
   villager: {
     label: 'Townsperson',
     team: 'TOWN',
@@ -138,17 +203,26 @@ export function formatSeatNumber(seatNumber: number): string {
   return String(seatNumber).padStart(2, '0');
 }
 
+/** New roles start switched off; the moderator adds them. */
+const ROLE_EXTRAS_OFF = {
+  hasManiac: false,
+  hasLover: false,
+  loverMode: 'blockCancelsMafia' as LoverMode,
+  deadRoleReveal: 'hide' as DeadRoleReveal,
+};
+
 export function getRecommendedRoleConfig(seatedPlayerCount: number): RoleConfig {
   if (seatedPlayerCount <= 4) {
-    return { mafiaCount: 1, hasDon: false, hasSheriff: true, hasDoctor: false };
+    return { ...ROLE_EXTRAS_OFF, mafiaCount: 1, hasDon: false, hasSheriff: true, hasDoctor: false };
   }
   if (seatedPlayerCount <= 6) {
-    return { mafiaCount: 1, hasDon: false, hasSheriff: true, hasDoctor: true };
+    return { ...ROLE_EXTRAS_OFF, mafiaCount: 1, hasDon: false, hasSheriff: true, hasDoctor: true };
   }
   if (seatedPlayerCount <= 9) {
-    return { mafiaCount: 1, hasDon: true, hasSheriff: true, hasDoctor: true };
+    return { ...ROLE_EXTRAS_OFF, mafiaCount: 1, hasDon: true, hasSheriff: true, hasDoctor: true };
   }
   return {
+    ...ROLE_EXTRAS_OFF,
     mafiaCount: Math.max(2, Math.floor(seatedPlayerCount / 3) - 1),
     hasDon: true,
     hasSheriff: true,
@@ -174,6 +248,14 @@ export function buildRoleDeck(seatedCount: number, config: RoleConfig): MafiaRol
 
   if (config.hasDoctor && deck.length < seatedCount) {
     deck.push('doctor');
+  }
+
+  if (config.hasManiac && deck.length < seatedCount) {
+    deck.push('maniac');
+  }
+
+  if (config.hasLover && deck.length < seatedCount) {
+    deck.push('lover');
   }
 
   while (deck.length < seatedCount) {
@@ -212,9 +294,12 @@ export function assignRolesToPlayers(
 export function getActiveNightSteps(players: PlayerRecord[]): NightStep[] {
   const aliveSeated = players.filter((p) => !p.isModerator && p.isAlive);
   const steps: NightStep[] = ['SLEEP'];
+  // Повія wakes first: her visit decides whose ability works tonight.
+  if (aliveSeated.some((p) => p.role === 'lover')) steps.push('LOVER');
   const hasMafiaTeam = aliveSeated.some((p) => p.role === 'mafia' || p.role === 'don');
   if (hasMafiaTeam) steps.push('MAFIA');
   if (aliveSeated.some((p) => p.role === 'don')) steps.push('DON');
+  if (aliveSeated.some((p) => p.role === 'maniac')) steps.push('MANIAC');
   if (aliveSeated.some((p) => p.role === 'sheriff')) steps.push('SHERIFF');
   if (aliveSeated.some((p) => p.role === 'doctor')) steps.push('DOCTOR');
   steps.push('RESOLVE');
@@ -231,66 +316,120 @@ export function getNextNightStep(current: NightStep, players: PlayerRecord[]): N
 export function isPlayerAwakeDuringNight(player: PlayerRecord, nightStep: NightStep): boolean {
   if (player.isModerator) return true;
   if (!player.isAlive) return false;
+  if (nightStep === 'LOVER') return player.role === 'lover';
   if (nightStep === 'MAFIA') return player.role === 'mafia' || player.role === 'don';
+  if (nightStep === 'MANIAC') return player.role === 'maniac';
   if (nightStep === 'DON') return player.role === 'don';
   if (nightStep === 'SHERIFF') return player.role === 'sheriff';
   if (nightStep === 'DOCTOR') return player.role === 'doctor';
   return false;
 }
 
-export function resolveNightOutcome(
-  players: PlayerRecord[],
-  actions: NightActions
-): {
+export interface NightOutcome {
+  /** Everyone who dies tonight (Mafia and/or Маніяк victims), in seat order. */
+  eliminatedPlayerIds: string[];
+  /** First victim, or null (kept for callers that only need one). */
   eliminatedPlayerId: string | null;
   savedByDoctor: boolean;
-  donFoundSheriff: boolean;
-  sheriffFoundMafia: boolean;
+  /** null = no check made, or the checker was blocked by Повія. */
+  donFoundSheriff: boolean | null;
+  sheriffFoundMafia: boolean | null;
+  /** Who Повія visited (their ability failed tonight). */
+  blockedPlayerId: string | null;
   summary: string;
   /** Language-neutral version of `summary` (the server adds the day number). */
   summaryLog: LogEntry;
-} {
-  const target = players.find((p) => p.id === actions.mafiaTargetId && !p.isModerator && p.isAlive) ?? null;
-  const saved = Boolean(target && actions.doctorSaveId && target.id === actions.doctorSaveId);
+}
 
-  const donTarget = players.find((p) => p.id === actions.donCheckId) ?? null;
-  const sheriffTarget = players.find((p) => p.id === actions.sheriffCheckId) ?? null;
+export function resolveNightOutcome(
+  players: PlayerRecord[],
+  actions: NightActions,
+  loverMode: LoverMode = 'blockCancelsMafia'
+): NightOutcome {
+  const alive = (id: string | null | undefined) =>
+    players.find((p) => p.id === id && !p.isModerator && p.isAlive) ?? null;
+  const aliveWithRole = (role: MafiaRole) => players.some((p) => !p.isModerator && p.isAlive && p.role === role);
 
-  const donFoundSheriff = donTarget?.role === 'sheriff';
-  const sheriffFoundMafia = sheriffTarget?.role === 'mafia' || sheriffTarget?.role === 'don';
+  // Повія's visit: the visited player's ability fails tonight.
+  const lover = aliveWithRole('lover') ? alive(actions.loverVisitId) : null;
+  const blocked = lover && lover.role !== 'lover' ? lover : null;
+  const isBlocked = (role: MafiaRole) => blocked?.role === role;
+  const mafiaBlocked =
+    loverMode === 'blockCancelsMafia' && (blocked?.role === 'mafia' || blocked?.role === 'don');
 
-  if (!target) {
+  const mafiaTarget = mafiaBlocked ? null : alive(actions.mafiaTargetId);
+  const maniacTarget = aliveWithRole('maniac') && !isBlocked('maniac') ? alive(actions.maniacTargetId) : null;
+  const doctorSave = aliveWithRole('doctor') && !isBlocked('doctor') ? actions.doctorSaveId : null;
+  const alibi = loverMode === 'blockAlibi' ? blocked?.id ?? null : null;
+
+  const donTarget = aliveWithRole('don') && !isBlocked('don') ? players.find((p) => p.id === actions.donCheckId) ?? null : null;
+  const sheriffTarget =
+    aliveWithRole('sheriff') && !isBlocked('sheriff') ? players.find((p) => p.id === actions.sheriffCheckId) ?? null : null;
+  const donFoundSheriff = donTarget ? donTarget.role === 'sheriff' : null;
+  // The Маніяк is not Mafia: the Sheriff sees him as a peaceful player.
+  const sheriffFoundMafia = sheriffTarget ? sheriffTarget.role === 'mafia' || sheriffTarget.role === 'don' : null;
+
+  const attempted = [mafiaTarget, maniacTarget].filter((p): p is PlayerRecord => Boolean(p));
+  let savedByDoctor = false;
+  const dead: PlayerRecord[] = [];
+  for (const victim of attempted) {
+    if (dead.some((d) => d.id === victim.id)) continue;
+    if (victim.id === alibi) continue;
+    if (doctorSave && victim.id === doctorSave) {
+      savedByDoctor = true;
+      continue;
+    }
+    dead.push(victim);
+  }
+  dead.sort((a, b) => a.seatNumber - b.seatNumber);
+
+  const base = {
+    eliminatedPlayerIds: dead.map((p) => p.id),
+    eliminatedPlayerId: dead[0]?.id ?? null,
+    savedByDoctor,
+    donFoundSheriff,
+    sheriffFoundMafia,
+    blockedPlayerId: blocked?.id ?? null,
+  };
+
+  if (dead.length === 2) {
+    const [a, b] = dead;
     return {
-      eliminatedPlayerId: null,
-      savedByDoctor: false,
-      donFoundSheriff,
-      sheriffFoundMafia,
-      summary: 'Night ended quietly. No one was targeted.',
-      summaryLog: { key: 'nightQuiet' },
+      ...base,
+      summary: `Seats ${formatSeatNumber(a.seatNumber)} (${a.nickname}) and ${formatSeatNumber(b.seatNumber)} (${b.nickname}) were eliminated during the night.`,
+      summaryLog: {
+        key: 'nightKilledTwo',
+        params: {
+          seat: formatSeatNumber(a.seatNumber),
+          name: a.nickname,
+          seat2: formatSeatNumber(b.seatNumber),
+          name2: b.nickname,
+        },
+      },
     };
   }
-
-  if (saved) {
+  if (dead.length === 1) {
+    const target = dead[0];
     return {
-      eliminatedPlayerId: null,
-      savedByDoctor: true,
-      donFoundSheriff,
-      sheriffFoundMafia,
+      ...base,
+      summary: `Seat ${formatSeatNumber(target.seatNumber)} (${target.nickname}) was eliminated during the night.`,
+      summaryLog: {
+        key: 'nightKilled',
+        params: { seat: formatSeatNumber(target.seatNumber), name: target.nickname },
+      },
+    };
+  }
+  if (savedByDoctor) {
+    return {
+      ...base,
       summary: 'The town wakes up intact — the Doctor saved the targeted player.',
       summaryLog: { key: 'nightSaved' },
     };
   }
-
   return {
-    eliminatedPlayerId: target.id,
-    savedByDoctor: false,
-    donFoundSheriff,
-    sheriffFoundMafia,
-    summary: `Seat ${formatSeatNumber(target.seatNumber)} (${target.nickname}) was eliminated during the night.`,
-    summaryLog: {
-      key: 'nightKilled',
-      params: { seat: formatSeatNumber(target.seatNumber), name: target.nickname },
-    },
+    ...base,
+    summary: 'Night ended quietly. No one was targeted.',
+    summaryLog: { key: 'nightQuiet' },
   };
 }
 
@@ -350,10 +489,13 @@ export function checkWinCondition(players: PlayerRecord[]): WinnerSide {
   if (aliveSeated.length === 0) return null;
 
   const mafiaAlive = aliveSeated.filter((p) => p.role === 'mafia' || p.role === 'don').length;
-  const townAlive = aliveSeated.length - mafiaAlive;
+  const maniacAlive = aliveSeated.some((p) => p.role === 'maniac');
+  const othersAlive = aliveSeated.length - mafiaAlive;
 
-  if (mafiaAlive === 0) return 'TOWN';
-  if (mafiaAlive >= townAlive) return 'MAFIA';
+  // Маніяк wins when he is one of the last two alive.
+  if (maniacAlive && aliveSeated.length <= 2) return 'MANIAC';
+  if (mafiaAlive === 0 && !maniacAlive) return 'TOWN';
+  if (mafiaAlive > 0 && mafiaAlive >= othersAlive) return 'MAFIA';
   return null;
 }
 
@@ -400,7 +542,9 @@ export function redactRoomForViewer(
       (viewer?.role === 'mafia' || viewer?.role === 'don') &&
       (p.role === 'mafia' || p.role === 'don');
 
-    const canSeeRole = revealAll || isSelf || isMafiaAlly;
+    // Table setting "Роль загиблого": reveal the dead's roles to everyone.
+    const revealedDead = room.roleConfig.deadRoleReveal === 'reveal' && !p.isModerator && !p.isAlive && room.phase !== 'LOBBY';
+    const canSeeRole = revealAll || isSelf || isMafiaAlly || revealedDead;
     return {
       ...p,
       role: canSeeRole ? p.role : null,

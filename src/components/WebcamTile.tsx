@@ -310,6 +310,8 @@ export function WebcamTile({
               className={`pointer-events-none rounded px-1.5 py-0.5 text-[10px] font-semibold sm:text-[11px] ${
                 ROLE_META[player.role].team === 'MAFIA'
                   ? 'border border-rose-500/30 bg-rose-950/90 text-rose-200'
+                  : ROLE_META[player.role].team === 'SOLO'
+                  ? 'border border-amber-500/30 bg-amber-950/90 text-amber-200'
                   : 'border border-emerald-500/30 bg-emerald-950/90 text-emerald-200'
               }`}
             >

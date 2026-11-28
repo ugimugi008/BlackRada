@@ -1,4 +1,4 @@
-import type { GamePhase, MafiaRole, NightStep } from './mafiaEngine';
+import type { DeadRoleReveal, GamePhase, LoverMode, MafiaRole, NightStep } from './mafiaEngine';
 import { LOG_EN, LOG_UK, type LogDictionary } from './gameLog';
 
 export type Language = 'en' | 'uk';
@@ -78,7 +78,17 @@ export interface Translations extends LogDictionary {
   phaseEnded: string;
   townVictory: string;
   mafiaVictory: string;
+  maniacVictory: string;
   roundVictory: string;
+  /** Short hint under each role in the moderator's role deck. */
+  roleHints: Record<Exclude<MafiaRole, 'villager'>, string>;
+  maniacKillLabel: string;
+  loverVisitLabel: string;
+  loverModeLabel: string;
+  loverModes: Record<LoverMode, string>;
+  deadRoleLabel: string;
+  deadRoleOptions: Record<DeadRoleReveal, string>;
+  soloTeamLabel: string;
   allRolesRevealed: string;
   votingOpenBanner: string;
   aliveCounter: string;
@@ -198,6 +208,7 @@ export interface Translations extends LogDictionary {
   actionTarget: string;
   actionProtect: string;
   actionInspect: string;
+  actionVisit: string;
 
   // Roles
   roles: Record<
@@ -289,14 +300,36 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     phaseEnded: 'Round Complete',
     townVictory: 'Town Victory',
     mafiaVictory: 'Mafia Victory',
+    maniacVictory: 'Maniac Victory',
     roundVictory: 'Round Complete',
+    roleHints: {
+      mafia: 'Kills at night',
+      don: 'Looks for the Sheriff',
+      sheriff: 'Looks for the Mafia',
+      doctor: 'Saves from a shot',
+      maniac: 'Plays alone, kills',
+      lover: 'Blocks an action',
+    },
+    maniacKillLabel: 'Maniac Kill',
+    loverVisitLabel: 'Lover Visit',
+    loverModeLabel: 'Lover visit rule',
+    loverModes: {
+      blockCancelsMafia: 'Blocks; visiting Mafia cancels the shot',
+      blockOnly: 'Blocks only (Mafia still shoots)',
+      blockAlibi: "Blocks + alibi (can't be killed)",
+    },
+    deadRoleLabel: 'Role of the dead',
+    deadRoleOptions: { hide: "Don't reveal", reveal: 'Reveal role' },
+    soloTeamLabel: 'Plays alone',
     allRolesRevealed: 'All roles revealed',
     votingOpenBanner: 'Voting open — Tap Vote on a player tile or in the side panel',
     aliveCounter: 'Alive',
     nightStepBanner: {
       SLEEP: 'Town is asleep',
+      LOVER: 'Lover visiting',
       MAFIA: 'Mafia awake',
       DON: 'Don checking Sheriff',
+      MANIAC: 'Maniac hunting',
       SHERIFF: 'Sheriff investigating',
       DOCTOR: 'Doctor protecting',
       RESOLVE: 'Ready to wake town',
@@ -414,6 +447,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     actionTarget: 'Target',
     actionProtect: 'Protect',
     actionInspect: 'Inspect',
+    actionVisit: 'Visit',
 
     roles: {
       mafia: {
@@ -435,6 +469,16 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         label: 'Doctor',
         shortDesc: 'Protect one player each night from being eliminated by the Mafia.',
         nightPrompt: 'Select one player to protect tonight.',
+      },
+      maniac: {
+        label: 'Maniac',
+        shortDesc: 'Plays alone and kills one player each night. Wins when he is one of the last two alive.',
+        nightPrompt: 'Choose one player to kill tonight.',
+      },
+      lover: {
+        label: 'Lover',
+        shortDesc: 'Wakes first and visits one player: their night ability does not work tonight.',
+        nightPrompt: 'Choose one player to visit tonight.',
       },
       villager: {
         label: 'Townsperson',
@@ -521,14 +565,36 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     phaseEnded: 'Гру завершено',
     townVictory: 'Перемога Мирних',
     mafiaVictory: 'Перемога Мафії',
+    maniacVictory: 'Перемога Маніяка',
     roundVictory: 'Раунд завершено',
+    roleHints: {
+      mafia: 'Вбиває вночі',
+      don: 'Шукає шерифа',
+      sheriff: 'Шукає мафію',
+      doctor: 'Рятує від пострілу',
+      maniac: 'Грає сам, вбиває',
+      lover: 'Блокує дію',
+    },
+    maniacKillLabel: 'Вбивство Маніяка',
+    loverVisitLabel: 'Візит Повії',
+    loverModeLabel: 'Правило Повії',
+    loverModes: {
+      blockCancelsMafia: 'Блокує; візит до мафії скасовує постріл',
+      blockOnly: 'Лише блокує (мафія стріляє)',
+      blockAlibi: 'Блокує + алібі (не можна вбити)',
+    },
+    deadRoleLabel: 'Роль загиблого',
+    deadRoleOptions: { hide: 'Не розкривати', reveal: 'Розкривати роль' },
+    soloTeamLabel: 'Грає сам',
     allRolesRevealed: 'Усі ролі відкрито',
     votingOpenBanner: 'Голосування відкрито — натисніть «Голос» на плитці гравця або в панелі',
     aliveCounter: 'Живі',
     nightStepBanner: {
       SLEEP: 'Місто засинає',
+      LOVER: 'Хід Повії',
       MAFIA: 'Прокидається Мафія',
       DON: 'Хід Дона',
+      MANIAC: 'Хід Маніяка',
       SHERIFF: 'Хід Шерифа',
       DOCTOR: 'Хід Лікаря',
       RESOLVE: 'Готово до ранку',
@@ -646,6 +712,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     actionTarget: 'Ціль',
     actionProtect: 'Лікувати',
     actionInspect: 'Перевірити',
+    actionVisit: 'Відвідати',
 
     roles: {
       mafia: {
@@ -667,6 +734,16 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         label: 'Лікар',
         shortDesc: 'Щоночі рятуйте одного гравця від пострілу Мафії.',
         nightPrompt: 'Оберіть гравця, якого захистите цієї ночі.',
+      },
+      maniac: {
+        label: 'Маніяк',
+        shortDesc: 'Грає сам за себе й щоночі вбиває одного гравця. Перемагає, коли лишається серед двох останніх.',
+        nightPrompt: 'Оберіть, кого вбити цієї ночі.',
+      },
+      lover: {
+        label: 'Повія',
+        shortDesc: 'Прокидається першою й відвідує гравця: його нічна дія цієї ночі не спрацьовує.',
+        nightPrompt: 'Оберіть, кого відвідати цієї ночі.',
       },
       villager: {
         label: 'Мирний житель',

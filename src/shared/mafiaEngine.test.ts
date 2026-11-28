@@ -11,8 +11,15 @@ import {
   resolveNightOutcome,
   sanitizeNickname,
   tallyVotes,
+  emptyNightActions,
+  getActiveNightSteps,
+  normalizeRoleConfig,
   type PlayerRecord,
+  type RoleConfig,
 } from './mafiaEngine';
+
+const EXTRAS = { hasManiac: false, hasLover: false, loverMode: 'blockCancelsMafia', deadRoleReveal: 'hide' } as const;
+const cfg = (c: Partial<RoleConfig>): RoleConfig => ({ mafiaCount: 1, hasDon: false, hasSheriff: false, hasDoctor: false, ...EXTRAS, ...c });
 
 function makePlayer(overrides: Partial<PlayerRecord> & { id: string }): PlayerRecord {
   return {
@@ -43,7 +50,7 @@ test('formatSeatNumber formats Moderator and zero-padded seats', () => {
 });
 
 test('buildRoleDeck and assignRolesToPlayers preserve Moderator role=null and exact role counts', () => {
-  const deck = buildRoleDeck(7, { mafiaCount: 1, hasDon: true, hasSheriff: true, hasDoctor: true });
+  const deck = buildRoleDeck(7, cfg({ mafiaCount: 1, hasDon: true, hasSheriff: true, hasDoctor: true }));
   assert.equal(deck.length, 7);
   assert.equal(deck.filter((r) => r === 'don').length, 1);
   assert.equal(deck.filter((r) => r === 'mafia').length, 1);
@@ -59,12 +66,7 @@ test('buildRoleDeck and assignRolesToPlayers preserve Moderator role=null and ex
     makePlayer({ id: 'p4', seatNumber: 4 }),
   ];
 
-  const assigned = assignRolesToPlayers(players, {
-    mafiaCount: 1,
-    hasDon: false,
-    hasSheriff: true,
-    hasDoctor: false,
-  });
+  const assigned = assignRolesToPlayers(players, cfg({ mafiaCount: 1, hasSheriff: true }));
 
   assert.equal(assigned[0].role, null);
   const seatedRoles = assigned.slice(1).map((p) => p.role);
@@ -100,8 +102,8 @@ test('resolveNightOutcome handles doctor save vs mafia elimination', () => {
   ];
 
   const savedResult = resolveNightOutcome(players, {
+    ...emptyNightActions(),
     mafiaTargetId: 'p2',
-    donCheckId: null,
     sheriffCheckId: 'p1',
     doctorSaveId: 'p2',
   });
@@ -110,9 +112,8 @@ test('resolveNightOutcome handles doctor save vs mafia elimination', () => {
   assert.equal(savedResult.sheriffFoundMafia, true);
 
   const killResult = resolveNightOutcome(players, {
+    ...emptyNightActions(),
     mafiaTargetId: 'p2',
-    donCheckId: null,
-    sheriffCheckId: null,
     doctorSaveId: 'p3',
   });
   assert.equal(killResult.eliminatedPlayerId, 'p2');
@@ -160,10 +161,10 @@ test('redactRoomForViewer hides secret roles from non-moderator villagers', () =
     nightNumber: 1,
     dayNumber: 0,
     nightStep: 'MAFIA' as const,
-    roleConfig: { mafiaCount: 1, hasDon: false, hasSheriff: true, hasDoctor: false },
+    roleConfig: cfg({ mafiaCount: 1, hasSheriff: true }),
     players,
     votes: {},
-    nightActions: { mafiaTargetId: 'p3', donCheckId: null, sheriffCheckId: null, doctorSaveId: null },
+    nightActions: { ...emptyNightActions(), mafiaTargetId: 'p3' },
     lastMorningSummary: null,
     winner: null,
     timerSecondsLeft: 0,
@@ -186,4 +187,139 @@ test('redactRoomForViewer hides secret roles from non-moderator villagers', () =
   assert.equal(modView.players.find((p) => p.id === 'p1')?.role, 'mafia');
   assert.equal(modView.nightActions?.mafiaTargetId, 'p3');
   assert.equal(modView.messages.length, 2);
+});
+
+// ---- Маніяк, Повія, dead-role reveal ----
+
+const table = () => [
+  makePlayer({ id: 'mod', seatNumber: 0, isModerator: true }),
+  makePlayer({ id: 'maf', nickname: 'Maf', seatNumber: 1, role: 'mafia' }),
+  makePlayer({ id: 'man', nickname: 'Man', seatNumber: 2, role: 'maniac' }),
+  makePlayer({ id: 'lov', nickname: 'Lov', seatNumber: 3, role: 'lover' }),
+  makePlayer({ id: 'sher', nickname: 'Sher', seatNumber: 4, role: 'sheriff' }),
+  makePlayer({ id: 'doc', nickname: 'Doc', seatNumber: 5, role: 'doctor' }),
+  makePlayer({ id: 'v1', nickname: 'V1', seatNumber: 6, role: 'villager' }),
+  makePlayer({ id: 'v2', nickname: 'V2', seatNumber: 7, role: 'villager' }),
+];
+
+test('deck includes Маніяк and Повія when switched on', () => {
+  const deck = buildRoleDeck(8, cfg({ mafiaCount: 1, hasSheriff: true, hasDoctor: true, hasManiac: true, hasLover: true }));
+  assert.equal(deck.filter((r) => r === 'maniac').length, 1);
+  assert.equal(deck.filter((r) => r === 'lover').length, 1);
+  assert.equal(deck.length, 8);
+});
+
+test('night order: Повія first, Маніяк after the Mafia, and they wake alone', () => {
+  const players = table();
+  assert.deepEqual(getActiveNightSteps(players), ['SLEEP', 'LOVER', 'MAFIA', 'MANIAC', 'SHERIFF', 'DOCTOR', 'RESOLVE']);
+  const lov = players.find((p) => p.id === 'lov')!;
+  const man = players.find((p) => p.id === 'man')!;
+  assert.equal(isPlayerAwakeDuringNight(lov, 'LOVER'), true);
+  assert.equal(isPlayerAwakeDuringNight(man, 'LOVER'), false);
+  assert.equal(isPlayerAwakeDuringNight(man, 'MANIAC'), true);
+  assert.equal(isPlayerAwakeDuringNight(man, 'MAFIA'), false);
+});
+
+test('Mafia and Маніяк can both kill in one night (two deaths)', () => {
+  const out = resolveNightOutcome(table(), { ...emptyNightActions(), mafiaTargetId: 'v1', maniacTargetId: 'v2' });
+  assert.deepEqual(out.eliminatedPlayerIds, ['v1', 'v2']);
+  assert.equal(out.summaryLog.key, 'nightKilledTwo');
+});
+
+test('same target from Mafia and Маніяк dies once; the Doctor can save one victim', () => {
+  const same = resolveNightOutcome(table(), { ...emptyNightActions(), mafiaTargetId: 'v1', maniacTargetId: 'v1' });
+  assert.deepEqual(same.eliminatedPlayerIds, ['v1']);
+  const saved = resolveNightOutcome(table(), { ...emptyNightActions(), mafiaTargetId: 'v1', maniacTargetId: 'v2', doctorSaveId: 'v2' });
+  assert.deepEqual(saved.eliminatedPlayerIds, ['v1']);
+  assert.equal(saved.savedByDoctor, true);
+});
+
+test('the Шериф sees the Маніяк as not Mafia', () => {
+  const out = resolveNightOutcome(table(), { ...emptyNightActions(), sheriffCheckId: 'man' });
+  assert.equal(out.sheriffFoundMafia, false);
+});
+
+test('Повія blocks the visited player: Маніяк, Doctor and Sheriff abilities fail', () => {
+  const man = resolveNightOutcome(table(), { ...emptyNightActions(), loverVisitId: 'man', maniacTargetId: 'v1' });
+  assert.deepEqual(man.eliminatedPlayerIds, []);
+  assert.equal(man.blockedPlayerId, 'man');
+  const doc = resolveNightOutcome(table(), { ...emptyNightActions(), loverVisitId: 'doc', mafiaTargetId: 'v1', doctorSaveId: 'v1' });
+  assert.deepEqual(doc.eliminatedPlayerIds, ['v1']);
+  const sher = resolveNightOutcome(table(), { ...emptyNightActions(), loverVisitId: 'sher', sheriffCheckId: 'maf' });
+  assert.equal(sher.sheriffFoundMafia, null);
+});
+
+test('Повія visiting a Mafia member: the three house rules', () => {
+  const acts = { ...emptyNightActions(), loverVisitId: 'maf', mafiaTargetId: 'v1' };
+  assert.deepEqual(resolveNightOutcome(table(), acts, 'blockCancelsMafia').eliminatedPlayerIds, []);
+  assert.deepEqual(resolveNightOutcome(table(), acts, 'blockOnly').eliminatedPlayerIds, ['v1']);
+  assert.deepEqual(resolveNightOutcome(table(), acts, 'blockAlibi').eliminatedPlayerIds, ['v1']);
+});
+
+test('Повія alibi: the visited player cannot be killed that night', () => {
+  const acts = { ...emptyNightActions(), loverVisitId: 'v1', mafiaTargetId: 'v1', maniacTargetId: 'v1' };
+  assert.deepEqual(resolveNightOutcome(table(), acts, 'blockAlibi').eliminatedPlayerIds, []);
+  assert.deepEqual(resolveNightOutcome(table(), acts, 'blockOnly').eliminatedPlayerIds, ['v1']);
+});
+
+test('a dead Повія blocks nobody', () => {
+  const players = table().map((p) => (p.id === 'lov' ? { ...p, isAlive: false } : p));
+  const out = resolveNightOutcome(players, { ...emptyNightActions(), loverVisitId: 'man', maniacTargetId: 'v1' });
+  assert.deepEqual(out.eliminatedPlayerIds, ['v1']);
+});
+
+test('Маніяк wins when he is one of the last two alive', () => {
+  const two = [
+    makePlayer({ id: 'man', seatNumber: 1, role: 'maniac' }),
+    makePlayer({ id: 'v1', seatNumber: 2, role: 'villager' }),
+  ];
+  assert.equal(checkWinCondition(two), 'MANIAC');
+  const vsMafia = [
+    makePlayer({ id: 'man', seatNumber: 1, role: 'maniac' }),
+    makePlayer({ id: 'maf', seatNumber: 2, role: 'mafia' }),
+  ];
+  assert.equal(checkWinCondition(vsMafia), 'MANIAC');
+});
+
+test('town only wins once the Mafia AND the Маніяк are gone', () => {
+  const players = [
+    makePlayer({ id: 'man', seatNumber: 1, role: 'maniac' }),
+    makePlayer({ id: 'v1', seatNumber: 2, role: 'villager' }),
+    makePlayer({ id: 'v2', seatNumber: 3, role: 'villager' }),
+  ];
+  assert.equal(checkWinCondition(players), null);
+  assert.equal(checkWinCondition(players.map((p) => (p.id === 'man' ? { ...p, isAlive: false } : p))), 'TOWN');
+});
+
+test('Mafia win counts the Маніяк as one of the others', () => {
+  const players = [
+    makePlayer({ id: 'm1', seatNumber: 1, role: 'mafia' }),
+    makePlayer({ id: 'man', seatNumber: 2, role: 'maniac' }),
+    makePlayer({ id: 'v1', seatNumber: 3, role: 'villager' }),
+  ];
+  assert.equal(checkWinCondition(players), null);
+  const twoMafia = [...players, makePlayer({ id: 'm2', seatNumber: 4, role: 'mafia' })];
+  assert.equal(checkWinCondition(twoMafia), 'MAFIA');
+});
+
+test('Роль загиблого: living players see dead roles only when set to reveal', () => {
+  const players = table().map((p) => (p.id === 'maf' ? { ...p, isAlive: false } : p));
+  const room = (deadRoleReveal: 'hide' | 'reveal') => ({
+    code: 'X', roomName: 'r', phase: 'DAY' as const, nightNumber: 1, dayNumber: 1, nightStep: 'SLEEP' as const,
+    roleConfig: cfg({ deadRoleReveal }), players, votes: {}, nightActions: emptyNightActions(),
+    lastMorningSummary: null, winner: null, timerSecondsLeft: 0, timerRunning: false, messages: [],
+  });
+  assert.equal(redactRoomForViewer(room('hide'), 'v1').players.find((p) => p.id === 'maf')?.role, null);
+  assert.equal(redactRoomForViewer(room('reveal'), 'v1').players.find((p) => p.id === 'maf')?.role, 'mafia');
+  // living players' roles stay secret either way
+  assert.equal(redactRoomForViewer(room('reveal'), 'v1').players.find((p) => p.id === 'man')?.role, null);
+});
+
+test('older role configs get safe defaults', () => {
+  const fb = cfg({ mafiaCount: 2, hasSheriff: true });
+  const n = normalizeRoleConfig({ mafiaCount: 3, hasDon: true, loverMode: 'nonsense' as never }, fb);
+  assert.equal(n.mafiaCount, 3);
+  assert.equal(n.hasManiac, false);
+  assert.equal(n.loverMode, 'blockCancelsMafia');
+  assert.equal(n.deadRoleReveal, 'hide');
 });
